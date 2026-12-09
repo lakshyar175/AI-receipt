@@ -1,6 +1,7 @@
 import json
 import math
 import re
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Dict, List
@@ -173,8 +174,8 @@ class RepoIndexEngine:
         scored.sort(key=lambda item: item["score"], reverse=True)
         return scored[:top_k]
 
-    def get_ai_context(self, query: str, top_k: int = 3, max_chars: int = 3500) -> str:
-        """Builds a compact, token-friendly context block for an AI prompt."""
+    def get_ai_context(self, query: str, top_k: int = 3, max_chars: int = 3000) -> str:
+        """Builds a compact, token-friendly context block for a prompt."""
         hits = self.search(query, top_k=top_k)
         parts: List[str] = [f"Relevant context for: {query}"]
         used = len(parts[0])
@@ -190,3 +191,29 @@ class RepoIndexEngine:
             used += len(block)
 
         return "\n".join(parts)
+
+
+class OnPromptRepoIndexer:
+    """Indexes/updates only when a prompt is submitted (no startup or background loop)."""
+
+    def __init__(self, repo_root: str, min_sync_interval: float = 2.0):
+        self.engine = RepoIndexEngine(repo_root)
+        self.min_sync_interval = max(0.0, float(min_sync_interval))
+        self._last_sync_at: float = 0.0
+
+    def _sync_if_needed(self) -> None:
+        now = time.monotonic()
+        if (now - self._last_sync_at) >= self.min_sync_interval:
+            self.engine.build_or_update()
+            self._last_sync_at = now
+
+    def build_prompt(self, prompt: str, top_k: int = 3, max_chars: int = 3000) -> str:
+        self._sync_if_needed()
+        context_block = self.engine.get_ai_context(
+            query=prompt, top_k=top_k, max_chars=max_chars
+        )
+        return (
+            f"{context_block}\n\n"
+            f"Prompt:\n{prompt}\n\n"
+            "Answer using the indexed code context above first."
+        )
