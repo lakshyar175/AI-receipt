@@ -1,0 +1,12 @@
+.env
+.receipt-profile.json
+**/__pycache__
+**/node_modules
+*.vsix
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+.venv/
+.github/hooks/ai-receipt.json
+.github/copilot-memories.jsonl

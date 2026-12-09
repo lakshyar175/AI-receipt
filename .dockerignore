@@ -1,0 +1,7 @@
+.git
+.vscode
+extension
+integration
+**/__pycache__
+**/node_modules
+.env
