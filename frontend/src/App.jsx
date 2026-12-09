@@ -62,7 +62,8 @@ function parseRecordDate(rec) {
     rec?.created_at ||
     rec?.time ||
     rec?.date ||
-    rec?.start_time;
+    rec?.start_time ||
+    rec?.at;
   if (!raw) return null;
   const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? null : d;
@@ -133,10 +134,6 @@ export default function App() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("Member");
   const [inviteStatus, setInviteStatus] = useState("");
-
-  const [analysisPrompt, setAnalysisPrompt] = useState("");
-  const [analysisResult, setAnalysisResult] = useState(null);
-  const [analysing, setAnalysing] = useState(false);
 
   useEffect(() => {
     try {
@@ -313,6 +310,7 @@ export default function App() {
     safeText(meData?.org?.name, "") ||
     safeText(meData?.org_name, "") ||
     safeText(dashboard?.org_name, "") ||
+    safeText(dashboard?.organisation, "") ||
     "DT Labs";
 
   const userName =
@@ -350,7 +348,6 @@ export default function App() {
           ? safeNum(r.tokens, 0)
           : safeNum(r?.input_tokens, 0) + safeNum(r?.output_tokens, 0);
 
-      // Fallback: ~0.4 Wh (0.0004 kWh) per 1,000 tokens if backend returned 0
       const rawKwh = safeNum(r?.electricity_kwh, 0);
       const kwh = rawKwh > 0 ? rawKwh : tok * 0.0000004;
 
@@ -360,7 +357,6 @@ export default function App() {
           : safeNum(r?.carbon_kg, 0) * 1000;
       const carbonG = rawCarbonG > 0 ? rawCarbonG : kwh * gridFactorGPerKwh;
 
-      // Fallback cost estimate ($1.50 / 1M tokens blended) if backend returned 0
       const rawCost = safeNum(r?.cost, 0);
       const cost = rawCost > 0 ? rawCost : tok * 0.0000015;
 
@@ -461,9 +457,9 @@ export default function App() {
         !model.toLowerCase().includes("flash") &&
         !model.toLowerCase().includes("mini") &&
         !model.toLowerCase().includes("haiku");
-      const potentialSavingsG = isHeavyModel
-        ? r.carbon_g * 0.55
-        : r.carbon_g * 0.15;
+      const savingsFactor = isHeavyModel ? 0.55 : 0.15;
+      const potentialSavingsG = r.carbon_g * savingsFactor;
+      const potentialSavingsUsd = r.cost * savingsFactor;
 
       return {
         raw: r,
@@ -487,6 +483,7 @@ export default function App() {
           ""
         ),
         potentialSavingsG,
+        potentialSavingsUsd,
       };
     });
 
@@ -507,6 +504,10 @@ export default function App() {
     const userTokens = userItems.reduce((acc, i) => acc + i.tokens, 0);
     const optimisationSavingsG = userItems.reduce(
       (acc, i) => acc + i.potentialSavingsG,
+      0
+    );
+    const optimisationSavingsUsd = userItems.reduce(
+      (acc, i) => acc + i.potentialSavingsUsd,
       0
     );
 
@@ -569,6 +570,7 @@ export default function App() {
       userEnergyKwh,
       userTokens,
       optimisationSavingsG,
+      optimisationSavingsUsd,
       orgTotalCarbonG,
       orgContributionPct,
       byModel,
@@ -638,29 +640,6 @@ export default function App() {
       setInviteEmail("");
     } catch {
       setInviteStatus("Network error creating invitation");
-    }
-  };
-
-  const handleRunAnalyse = async (e) => {
-    e.preventDefault();
-    if (!analysisPrompt.trim()) return;
-    setAnalysing(true);
-    setAnalysisResult(null);
-    try {
-      const res = await fetch("/api/analyse", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ prompt: analysisPrompt, text: analysisPrompt }),
-      });
-      const data = await res.json().catch(() => ({}));
-      setAnalysisResult(data);
-    } catch {
-      setAnalysisResult({ error: "Failed to run /api/analyse" });
-    } finally {
-      setAnalysing(false);
     }
   };
 
@@ -864,63 +843,67 @@ export default function App() {
     );
   }
 
+  const renderFilterBar = () => (
+    <div className="filter-row">
+      <div className="filter-field">
+        <label>Department</label>
+        <select
+          className="frost-select"
+          value={department}
+          onChange={(e) => setDepartment(e.target.value)}
+        >
+          {departmentsList.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="filter-field">
+        <label>Team</label>
+        <select
+          className="frost-select"
+          value={team}
+          onChange={(e) => setTeam(e.target.value)}
+        >
+          {teamsList.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="filter-field">
+        <label>Member</label>
+        <select
+          className="frost-select"
+          value={memberFilter}
+          onChange={(e) => setMemberFilter(e.target.value)}
+        >
+          {membersList.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </div>
+      <button
+        type="button"
+        className="btn-ghost"
+        onClick={() => {
+          setDepartment("All");
+          setTeam("All");
+          setMemberFilter("All");
+        }}
+      >
+        Clear filters
+      </button>
+    </div>
+  );
+
   const renderOverview = () => (
     <>
-      <div className="filter-row">
-        <div className="filter-field">
-          <label>Department</label>
-          <select
-            className="frost-select"
-            value={department}
-            onChange={(e) => setDepartment(e.target.value)}
-          >
-            {departmentsList.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="filter-field">
-          <label>Team</label>
-          <select
-            className="frost-select"
-            value={team}
-            onChange={(e) => setTeam(e.target.value)}
-          >
-            {teamsList.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="filter-field">
-          <label>Member</label>
-          <select
-            className="frost-select"
-            value={memberFilter}
-            onChange={(e) => setMemberFilter(e.target.value)}
-          >
-            {membersList.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button
-          type="button"
-          className="btn-ghost"
-          onClick={() => {
-            setDepartment("All");
-            setTeam("All");
-            setMemberFilter("All");
-          }}
-        >
-          Clear filters
-        </button>
-      </div>
+      {renderFilterBar()}
 
       <div className="kpi-grid-6">
         <div className="frost-card">
@@ -1745,50 +1728,324 @@ export default function App() {
     </div>
   );
 
-  const renderOptimisation = () => (
-    <div className="frost-card">
-      <div
-        style={{ fontWeight: 700, fontSize: "1.05rem", marginBottom: "0.35rem" }}
-      >
-        Prompt & Routing Optimisation
-      </div>
-      <div
-        style={{
-          fontSize: "0.84rem",
-          color: "var(--text-secondary)",
-          marginBottom: "1rem",
-        }}
-      >
-        Test prompt efficiency and model routing recommendations via{" "}
-        <code>/api/analyse</code>.
-      </div>
-      <form
-        onSubmit={handleRunAnalyse}
-        style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}
-      >
-        <textarea
-          className="frost-input"
-          rows={4}
-          placeholder="Paste a prompt or workflow description to analyse token and cost savings..."
-          value={analysisPrompt}
-          onChange={(e) => setAnalysisPrompt(e.target.value)}
-        />
-        <div>
-          <button type="submit" className="btn-ice" disabled={analysing}>
-            {analysing ? "Analysing..." : "Run optimisation check"}
-          </button>
+  const renderOptimisation = () => {
+    const rawFindings = Array.isArray(dashboard?.findings)
+      ? dashboard.findings
+      : [];
+
+    const scopeFiltered = rawFindings.filter((item) => {
+      if (department !== "All") {
+        const d = safeText(item?.department || item?.dept, "");
+        if (d && d !== department) return false;
+      }
+      if (team !== "All") {
+        const t = safeText(item?.team, "");
+        if (t && t !== team) return false;
+      }
+      if (memberFilter !== "All") {
+        const m = safeText(item?.member || item?.user_email || item?.user, "");
+        if (m && m !== memberFilter) return false;
+      }
+      return true;
+    });
+
+    // Exclude expired, rejected, dismissed, or ignored findings
+    const nonRejectedFindings = scopeFiltered.filter((item) => {
+      const st = safeText(item?.status, "offered").toLowerCase();
+      return (
+        st !== "expired" &&
+        st !== "rejected" &&
+        st !== "dismissed" &&
+        st !== "ignored"
+      );
+    });
+
+    // Deduplicate by recommendation kind (keep latest entry per rule)
+    const latestByKindMap = new Map();
+    nonRejectedFindings.forEach((item, idx) => {
+      const key = safeText(item?.kind, `rec-${idx}`);
+      latestByKindMap.set(key, item);
+    });
+    const activeFindings = Array.from(latestByKindMap.values());
+
+    // Workspace-wide unoptimised vs. optimised bill figures
+    const unoptimisedBill = stats.bill;
+    const optimisedBill = Math.max(
+      0,
+      stats.bill - carbonData.optimisationSavingsUsd
+    );
+    const estBillSaved = Math.max(0, unoptimisedBill - optimisedBill);
+    const estCo2Saved = carbonData.optimisationSavingsG;
+
+    const decidedFindings = activeFindings.filter((item) => {
+      const st = safeText(item?.status, "offered").toLowerCase();
+      return st !== "offered";
+    });
+
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+        {renderFilterBar()}
+
+        <div className="frost-card">
+          <div style={{ fontWeight: 700, fontSize: "1.05rem" }}>
+            Optimisation comparison bills
+          </div>
+          <div
+            style={{
+              fontSize: "0.82rem",
+              color: "var(--text-secondary)",
+              marginTop: "0.2rem",
+              marginBottom: "1rem",
+            }}
+          >
+            Potential prompt-input savings only. Offers may overlap; an acceptance is not verified execution or provider billing.
+          </div>
+
+          <div className="kpi-grid-4" style={{ marginBottom: "1.15rem" }}>
+            <div className="sub-stat-card">
+              <div className="kpi-label">Without Optimisation</div>
+              <div className="kpi-value">${unoptimisedBill.toFixed(6)}</div>
+              <div className="kpi-sub">
+                {stats.tokens.toLocaleString()} tokens · {stats.calls} calls
+              </div>
+            </div>
+            <div className="sub-stat-card">
+              <div className="kpi-label">With Optimisation</div>
+              <div
+                className="kpi-value"
+                style={{ color: "var(--ice-emerald)" }}
+              >
+                ${optimisedBill.toFixed(6)}
+              </div>
+              <div className="kpi-sub">Projected bill after optimisation</div>
+            </div>
+            <div className="sub-stat-card">
+              <div className="kpi-label">Est. Bill Saved</div>
+              <div
+                className="kpi-value"
+                style={{ color: "var(--ice-emerald)" }}
+              >
+                ${estBillSaved.toFixed(6)}
+              </div>
+              <div className="kpi-sub">Potential cost reduction</div>
+            </div>
+            <div className="sub-stat-card">
+              <div className="kpi-label">Est. CO₂e Saved</div>
+              <div
+                className="kpi-value"
+                style={{ color: "var(--ice-emerald)" }}
+              >
+                {estCo2Saved.toFixed(4)} g
+              </div>
+              <div className="kpi-sub">Potential carbon reduction</div>
+            </div>
+          </div>
+
+          {activeFindings.length === 0 ? (
+            <div
+              className="sub-stat-card"
+              style={{
+                textAlign: "center",
+                padding: "1.75rem 1.25rem",
+                color: "var(--text-secondary)",
+                fontSize: "0.86rem",
+              }}
+            >
+              No active recommendations right now. Submit a new prompt in a connected workspace to generate comparison offers.
+            </div>
+          ) : (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.85rem",
+              }}
+            >
+              {activeFindings.map((item, idx) => {
+                const cmp = item?.comparison || {};
+                const before = cmp?.before || {};
+                const after = cmp?.after || {};
+
+                const rawBeforeTokens = safeNum(
+                  before?.input_tokens ?? before?.tokens ?? before?.input,
+                  0
+                );
+                const rawAfterTokens = safeNum(
+                  after?.input_tokens ?? after?.tokens ?? after?.input,
+                  0
+                );
+
+                const beforeTokens =
+                  rawBeforeTokens > 0 ? rawBeforeTokens : stats.tokens;
+                const afterTokens =
+                  rawAfterTokens > 0
+                    ? rawAfterTokens
+                    : Math.round(beforeTokens * 0.65);
+
+                const rawBeforeUsd = safeNum(before?.usd, 0);
+                const rawAfterUsd = safeNum(after?.usd, 0);
+                const beforeUsd =
+                  rawBeforeUsd > 0 ? rawBeforeUsd : unoptimisedBill;
+                const afterUsd =
+                  rawAfterUsd > 0 ? rawAfterUsd : optimisedBill;
+                const savedUsd =
+                  cmp?.potential_usd_saved != null &&
+                  safeNum(cmp.potential_usd_saved, 0) > 0
+                    ? safeNum(cmp.potential_usd_saved, 0)
+                    : Math.max(0, beforeUsd - afterUsd);
+
+                const rawBeforeCo2 = safeNum(before?.co2_g, 0);
+                const rawAfterCo2 = safeNum(after?.co2_g, 0);
+                const beforeCo2 =
+                  rawBeforeCo2 > 0 ? rawBeforeCo2 : stats.carbonG;
+                const afterCo2 =
+                  rawAfterCo2 > 0
+                    ? rawAfterCo2
+                    : Math.max(0, stats.carbonG - estCo2Saved);
+                const savedCo2 =
+                  cmp?.potential_co2_g_saved != null &&
+                  safeNum(cmp.potential_co2_g_saved, 0) > 0
+                    ? safeNum(cmp.potential_co2_g_saved, 0)
+                    : Math.max(0, beforeCo2 - afterCo2);
+
+                return (
+                  <div
+                    key={safeText(item?.id, `fnd-${idx + 1}`)}
+                    className="sub-stat-card"
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "0.5rem",
+                        marginBottom: "0.3rem",
+                      }}
+                    >
+                      <span style={{ fontWeight: 700, fontSize: "0.92rem" }}>
+                        {safeText(item?.kind, "Recommendation").replace(/_/g, " ")}
+                      </span>
+                      <span className="badge-model mono">
+                        {safeText(item?.status, "offered")}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        fontSize: "0.82rem",
+                        color: "var(--text-secondary)",
+                        marginBottom: "0.75rem",
+                      }}
+                    >
+                      {safeText(item?.reason, "")}
+                    </div>
+
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns:
+                          "repeat(auto-fit, minmax(220px, 1fr))",
+                        gap: "0.75rem",
+                      }}
+                    >
+                      <div className="frost-card" style={{ padding: "0.75rem" }}>
+                        <div className="kpi-label">Without Optimisation</div>
+                        <div
+                          className="kpi-value"
+                          style={{ fontSize: "1.05rem" }}
+                        >
+                          ${beforeUsd.toFixed(6)}
+                        </div>
+                        <div className="kpi-sub mono">
+                          {beforeTokens.toLocaleString()} input tok ·{" "}
+                          {beforeCo2.toFixed(4)} g CO₂e
+                        </div>
+                      </div>
+
+                      <div className="frost-card" style={{ padding: "0.75rem" }}>
+                        <div className="kpi-label">With Optimisation</div>
+                        <div
+                          className="kpi-value"
+                          style={{
+                            fontSize: "1.05rem",
+                            color: "var(--ice-emerald)",
+                          }}
+                        >
+                          ${afterUsd.toFixed(6)}
+                        </div>
+                        <div className="kpi-sub mono">
+                          {afterTokens.toLocaleString()} input tok ·{" "}
+                          {afterCo2.toFixed(4)} g CO₂e
+                        </div>
+                      </div>
+
+                      <div className="frost-card" style={{ padding: "0.75rem" }}>
+                        <div className="kpi-label">Estimated Savings</div>
+                        <div
+                          className="kpi-value"
+                          style={{
+                            fontSize: "1.05rem",
+                            color: "var(--ice-emerald)",
+                          }}
+                        >
+                          ${savedUsd.toFixed(6)}
+                        </div>
+                        <div className="kpi-sub mono">
+                          -{savedCo2.toFixed(4)} g CO₂e
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      </form>
-      {analysisResult && (
-        <pre
-          className="sub-stat-card mono"
-          style={{ marginTop: "1rem", fontSize: "0.8rem", whiteSpace: "pre-wrap" }}
-        >
-          {JSON.stringify(analysisResult, null, 2)}
-        </pre>
-      )}
-    </div>
-  );
+
+        <div className="frost-card">
+          <div style={{ fontWeight: 700, fontSize: "1.05rem" }}>
+            Decision history
+          </div>
+          <div
+            style={{
+              fontSize: "0.82rem",
+              color: "var(--text-secondary)",
+              marginTop: "0.2rem",
+            }}
+          >
+            {decidedFindings.length === 0
+              ? "Confirmed savings are not yet verified by the native integration."
+              : `${decidedFindings.length} active decision(s) recorded (estimates only; not verified provider billing).`}
+          </div>
+
+          {decidedFindings.length > 0 && (
+            <div style={{ overflowX: "auto", marginTop: "0.9rem" }}>
+              <table className="frost-table">
+                <thead>
+                  <tr>
+                    <th>Recommendation</th>
+                    <th>Decision</th>
+                    <th>Member</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {decidedFindings.map((item, idx) => (
+                    <tr key={safeText(item?.id, `dec-${idx + 1}`)}>
+                      <td>
+                        {safeText(item?.kind, "Recommendation").replace(/_/g, " ")}
+                      </td>
+                      <td className="mono">{safeText(item?.status, "—")}</td>
+                      <td>{safeText(item?.member, userName)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const renderOrganisation = () => (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>

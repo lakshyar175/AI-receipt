@@ -10,3 +10,4 @@
 .venv/
 .github/hooks/ai-receipt.json
 .github/copilot-memories.jsonl
+.ai_index/
